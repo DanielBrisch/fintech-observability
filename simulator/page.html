@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Incident simulator</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; gap: 1rem; align-items: center; padding: .75rem 0; border-top: 1px solid #8884; }
+  li div { flex: 1; }
+  small { display: block; opacity: .75; }
+  button { font: inherit; min-width: 6.5rem; padding: .4rem .9rem; cursor: pointer; }
+  button:disabled { cursor: default; }
+  details { margin-top: 1.5rem; }
+</style>
+<h1>Incident simulator</h1>
+<p>Each incident lasts 4 minutes. Trigger one and investigate it in <a href="http://localhost:3000">Grafana</a>.</p>
+<ul id="list"></ul>
+<label><input type="checkbox" id="automatic"> Trigger a random incident every few minutes</label>
+<details>
+  <summary>Show the active incident</summary>
+  <p>Active: <strong id="active"></strong> <button id="stop">Stop</button></p>
+</details>
+<script>
+  const [list, automatic, active, stopButton] = ["list", "automatic", "active", "stop"].map((id) => document.getElementById(id));
+  let triggered = null;
+
+  const request = async (path = "", method = "GET") => render(await (await fetch("/incidents" + path, { method })).json());
+
+  function addIncident({ name, description }) {
+    const item = document.createElement("li"), text = document.createElement("div"), detail = document.createElement("small"), button = document.createElement("button");
+    text.textContent = name;
+    detail.textContent = description;
+    text.append(detail);
+    button.dataset.name = name;
+    button.onclick = () => {
+      triggered = name;
+      request("/" + name, "POST");
+    };
+    item.append(text, button);
+    list.append(item);
+  }
+
+  function render(state) {
+    if (!list.children.length) state.incidents.forEach(addIncident);
+    if (state.active !== triggered) triggered = null;
+    for (const button of list.querySelectorAll("button")) {
+      button.disabled = button.dataset.name === triggered;
+      button.textContent = button.disabled ? "Active" : "Trigger";
+    }
+    active.textContent = state.active ?? "none";
+    automatic.checked = state.automatic;
+  }
+
+  automatic.onchange = () => request("/automatic", "POST");
+  stopButton.onclick = () => request("/stop", "POST");
+  request();
+  setInterval(request, 5000);
+</script>
+</html>

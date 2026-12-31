@@ -1,0 +1,65 @@
+x-common: &common
+  restart: unless-stopped
+  user: "0"
+
+services:
+  mimir:
+    <<: *common
+    image: grafana/mimir:3.2.8
+    command: [-config.file=/config/mimir/mimir.yaml, -config.expand-env=true]
+    environment: { GOMEMLIMIT: 300MiB }
+    volumes: ["./config:/config:ro", "mimir:/data"]
+    ports: ["127.0.0.1:9009:9009"]
+
+  loki:
+    <<: *common
+    image: grafana/loki:3.7.11
+    command: [-config.file=/config/loki.yaml, -config.expand-env=true]
+    environment: { GOMEMLIMIT: 180MiB }
+    volumes: ["./config:/config:ro", "loki:/data"]
+    ports: ["127.0.0.1:3100:3100"]
+
+  tempo:
+    <<: *common
+    image: grafana/tempo:3.1.2
+    command: [-config.file=/config/tempo.yaml, -config.expand-env=true]
+    environment: { GOMEMLIMIT: 200MiB }
+    volumes: ["./config:/config:ro", "tempo:/data"]
+    ports: ["127.0.0.1:3200:3200"]
+
+  alloy:
+    <<: *common
+    image: grafana/alloy:v1.23.0
+    command: [run, /config/alloy, --storage.path=/data, "--server.http.listen-addr=0.0.0.0:12345", --disable-reporting]
+    environment: { GOMEMLIMIT: 180MiB }
+    volumes: ["./config:/config:ro", "alloy:/data"]
+    ports: ["127.0.0.1:12345:12345", "127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]
+    depends_on: [mimir, loki, tempo]
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.4.1
+    environment:
+      GOMEMLIMIT: 200MiB
+      LISTEN_ADDRESS: 0.0.0.0
+      MIMIR_URL: http://mimir:9009
+      LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
+      DASHBOARDS_DIR: /config/grafana/dashboards
+      GF_PATHS_CONFIG: /config/grafana/grafana.ini
+      GF_PATHS_PROVISIONING: /config/grafana/provisioning
+    volumes: ["./config:/config:ro", "grafana:/var/lib/grafana"]
+    ports: ["127.0.0.1:3000:3000"]
+
+  simulator:
+    restart: unless-stopped
+    build: ./simulator
+    ports: ["127.0.0.1:8090:8090"]
+    depends_on: [alloy]
+
+volumes:
+  mimir:
+  loki:
+  tempo:
+  alloy:
+  grafana:

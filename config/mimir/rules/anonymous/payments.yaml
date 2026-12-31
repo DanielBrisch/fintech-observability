@@ -1,0 +1,74 @@
+groups:
+  - name: payments-slo
+    interval: 15s
+    rules:
+      - record: payments:failure:ratio1m
+        expr: |
+          (sum(rate(payments_transactions_total{status="failed"}[1m])) or vector(0))
+            / sum(rate(payments_transactions_total[1m]))
+      - record: payments:failure:ratio3m
+        expr: |
+          (sum(rate(payments_transactions_total{status="failed"}[3m])) or vector(0))
+            / sum(rate(payments_transactions_total[3m]))
+      - record: payments:failure:ratio15m
+        expr: |
+          (sum(rate(payments_transactions_total{status="failed"}[15m])) or vector(0))
+            / sum(rate(payments_transactions_total[15m]))
+      - record: payments:approval:ratio1m
+        expr: |
+          sum(rate(payments_transactions_total{status="approved"}[1m]))
+            / sum(rate(payments_transactions_total{status=~"approved|declined"}[1m]))
+
+  - name: payments-alerts
+    interval: 15s
+    rules:
+      - alert: PaymentsFailing
+        expr: payments:failure:ratio1m > 14.4 * 0.005 and payments:failure:ratio3m > 14.4 * 0.005
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of payments are failing"
+          description: "Open 'Service health' and follow the service with the most errors down to a trace."
+
+      - alert: PaymentsFailingSlowly
+        expr: payments:failure:ratio3m > 3 * 0.005 and payments:failure:ratio15m > 3 * 0.005
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Technical failures have been above the SLO for a while ({{ $value | humanizePercentage }})"
+          description: "Not urgent, but the error budget is being consumed."
+
+      - alert: ApprovalsDownWithoutErrors
+        expr: payments:approval:ratio1m < 0.75 and on() payments:failure:ratio1m < 0.03
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of payments are being approved"
+          description: "The services are healthy. Look at the decline reasons and at recent deploys."
+
+      - alert: PixSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="pix"}[1m]))) > 2
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "Pix p95 is at {{ $value | humanizeDuration }}"
+          description: "Check in the traces how much of that time is spent waiting for SPI."
+
+      - alert: ConnectionPoolNearLimit
+        expr: |
+          sum(avg_over_time(db_client_connection_count{service_name="accounts", db_client_connection_state="used"}[1m]))
+            / sum(db_client_connection_max{service_name="accounts"}) > 0.9
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "The Postgres pool of the accounts service is at {{ $value | humanizePercentage }}"
+          description: "Look for slow queries in the logs of the accounts service."
+
+      - alert: NotificationQueueGrowing
+        expr: max(notifications_queue_messages) > 200 and max(deriv(notifications_queue_messages[1m])) > 0
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} notifications in the queue"
+          description: "The consumer is falling behind. Payments are processed, but customers are notified late."

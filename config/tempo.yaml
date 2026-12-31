@@ -1,0 +1,66 @@
+target: all
+
+server:
+  http_listen_address: ${LISTEN_ADDRESS:-0.0.0.0}
+  http_listen_port: 3200
+  grpc_listen_address: ${LISTEN_ADDRESS:-0.0.0.0}
+  grpc_listen_port: 9095
+  log_level: warn
+
+usage_report:
+  reporting_enabled: false
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: ${LISTEN_ADDRESS:-0.0.0.0}:4328
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: ${DATA_DIR:-/data}/tempo/blocks
+    wal:
+      path: ${DATA_DIR:-/data}/tempo/wal
+
+live_store:
+  wal:
+    path: ${DATA_DIR:-/data}/tempo/live
+  shutdown_marker_dir: ${DATA_DIR:-/data}/tempo/shutdown
+
+block_builder:
+  wal:
+    path: ${DATA_DIR:-/data}/tempo/builder
+
+backend_scheduler:
+  local_work_path: ${DATA_DIR:-/data}/tempo/schedule
+  provider:
+    retention:
+      interval: 10m
+
+backend_worker:
+  finish_on_shutdown_timeout: 5s
+  compaction:
+    compacted_block_retention: 10m
+
+metrics_generator:
+  processor:
+    service_graphs:
+      peer_attributes: [peer.service]
+      histogram_buckets: [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
+  registry:
+    collection_interval: 15s
+  storage:
+    path: ${DATA_DIR:-/data}/tempo/generator
+    remote_write:
+      - url: ${MIMIR_URL:-http://mimir:9009}/api/v1/push
+        send_exemplars: true
+
+overrides:
+  defaults:
+    compaction:
+      block_retention: 168h
+    metrics_generator:
+      processors: [service-graphs, span-metrics]

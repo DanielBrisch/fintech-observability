@@ -1,0 +1,109 @@
+logging {
+	level = "warn"
+}
+
+otelcol.receiver.otlp "services" {
+	grpc {
+		endpoint = coalesce(sys.env("LISTEN_ADDRESS"), "0.0.0.0") + ":4317"
+	}
+
+	http {
+		endpoint = coalesce(sys.env("LISTEN_ADDRESS"), "0.0.0.0") + ":4318"
+	}
+
+	output {
+		metrics = [otelcol.processor.batch.all.input]
+		logs    = [otelcol.processor.transform.mask_cpf.input]
+		traces  = [otelcol.processor.transform.mask_cpf.input]
+	}
+}
+
+otelcol.processor.transform "mask_cpf" {
+	error_mode = "propagate"
+
+	log_statements {
+		context    = "log"
+		statements = [
+			`replace_pattern(body, "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "***.***.***-**")`,
+			`replace_all_patterns(attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "***.***.***-**")`,
+		]
+	}
+
+	trace_statements {
+		context    = "span"
+		statements = [
+			`replace_all_patterns(attributes, "value", "\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}", "***.***.***-**")`,
+		]
+	}
+
+	output {
+		logs   = [otelcol.processor.batch.all.input]
+		traces = [otelcol.processor.batch.all.input]
+	}
+}
+
+otelcol.processor.batch "all" {
+	timeout = "1s"
+
+	output {
+		metrics = [otelcol.exporter.otlphttp.mimir.input]
+		logs    = [otelcol.exporter.otlphttp.loki.input]
+		traces  = [otelcol.exporter.otlphttp.tempo.input]
+	}
+}
+
+otelcol.exporter.otlphttp "mimir" {
+	client {
+		endpoint = coalesce(sys.env("MIMIR_URL"), "http://mimir:9009") + "/otlp"
+	}
+}
+
+otelcol.exporter.otlphttp "loki" {
+	client {
+		endpoint = coalesce(sys.env("LOKI_URL"), "http://loki:3100") + "/otlp"
+	}
+}
+
+otelcol.exporter.otlphttp "tempo" {
+	client {
+		endpoint = coalesce(sys.env("TEMPO_OTLP_URL"), "http://tempo:4328")
+	}
+}
+
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "stack" {
+	scrape_interval = "15s"
+	targets         = array.concat(
+		[
+			{"__address__" = string.trim_prefix(coalesce(sys.env("MIMIR_URL"), "http://mimir:9009"), "http://"), "job" = "mimir"},
+			{"__address__" = string.trim_prefix(coalesce(sys.env("LOKI_URL"), "http://loki:3100"), "http://"), "job" = "loki"},
+			{"__address__" = string.trim_prefix(coalesce(sys.env("TEMPO_URL"), "http://tempo:3200"), "http://"), "job" = "tempo"},
+			{"__address__" = string.trim_prefix(coalesce(sys.env("GRAFANA_URL"), "http://grafana:3000"), "http://"), "job" = "grafana"},
+		],
+		prometheus.exporter.self.alloy.targets,
+	)
+	forward_to = [prometheus.relabel.only_used.receiver]
+}
+
+prometheus.relabel "only_used" {
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_resident_memory_bytes|process_cpu_seconds_total|cortex_distributor_received_samples_total|cortex_ingester_memory_series|loki_distributor_lines_received_total|loki_distributor_bytes_received_total|tempo_distributor_spans_received_total|tempo_distributor_bytes_received_total|otelcol_receiver_(accepted|refused|failed)_.+|otelcol_exporter_(sent|send_failed|enqueue_failed)_.+"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["job"]
+		regex         = "integrations/self"
+		target_label  = "job"
+		replacement   = "alloy"
+	}
+	forward_to = [prometheus.remote_write.mimir.receiver]
+}
+
+prometheus.remote_write "mimir" {
+	endpoint {
+		url = coalesce(sys.env("MIMIR_URL"), "http://mimir:9009") + "/api/v1/push"
+	}
+}

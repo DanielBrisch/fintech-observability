@@ -1,0 +1,51 @@
+auth_enabled: false
+
+server:
+  http_listen_address: ${LISTEN_ADDRESS:-0.0.0.0}
+  http_listen_port: 3100
+  grpc_listen_address: ${LISTEN_ADDRESS:-0.0.0.0}
+  grpc_listen_port: 9096
+  log_level: warn
+
+analytics:
+  reporting_enabled: false
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: ${DATA_DIR:-/data}/loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: ${DATA_DIR:-/data}/loki/chunks
+      rules_directory: ${DATA_DIR:-/data}/loki/rules
+
+schema_config:
+  configs:
+    - from: 2025-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 7d
+  volume_enabled: true
+  otlp_config:
+    resource_attributes:
+      ignore_defaults: true
+      attributes_config:
+        - action: index_label
+          attributes: [service.name, service.namespace]
+
+compactor:
+  working_directory: ${DATA_DIR:-/data}/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+pattern_ingester:
+  enabled: true
